@@ -287,8 +287,13 @@ class QueryAPI:
             # Ensure the dictionary keys are added
             if dev not in self.query_dict_raw.keys(): self.query_dict_raw[dev] = []
 
+            # Look up the GridFS flag once per instrument per query (avoids two
+            # round trips to the instruments collection for every document)
+            if inst not in self._gridfs_cache:
+                self._gridfs_cache[inst] = self.instrument_in_gridfs(inst)
+
             # Add the matching data structures to the output dictionary
-            if (self.instrument_in_gridfs(inst) or ('data' not in res_doc)):
+            if (self._gridfs_cache[inst] or ('data' not in res_doc)):
                 doc_struct = {}
                 try:
                     # Retrieve the file using GridOut
@@ -329,6 +334,10 @@ class QueryAPI:
         """
         # Initialize the output dictionary
         self.query_dict_raw, self.query_dict_proc = {}, {}
+
+        # Per-query cache of instrument -> GridFS flag; reset each query so
+        # changes to the instruments collection are picked up next time
+        self._gridfs_cache = {}
         
         # Loop through each document from each collection in the cursor
         for doc in query_result:

@@ -80,6 +80,11 @@ echo "Create the compound indices"
 create_index $DB_NAME "acquisitions"
 create_index $DB_NAME "fs.files"
 
+# Index processed_data by shot number so shot-range queries find matching docs
+# without reading the whole collection (non-unique: many diagnostics per shot)
+echo "Adding index to collection: processed_data in database: $DB_NAME"
+mongosh "${AUTH_ARGS[@]}" --eval "db.processed_data.createIndex( { 'metadata.shot_number': 1 }, { name : 'MoriaIndex__shotNumber' } )" $DB_NAME
+
 # Add a document to one of the collections
 echo "Adding a document to collection: $DOC_COLLECTION"
 add_document $DB_NAME $DOC_COLLECTION "$DOC_FIELDS"

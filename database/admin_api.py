@@ -126,7 +126,72 @@ class AdminAPI:
         self.db.database["run_setup"].update_one({}, update_operation)
     
     
-    # Data collections 
+    # Indexes
+    # ---------------------------------------------------------------------------
+    def create_indexes(self, unique: bool = True):
+        """ Creates the indexes the QueryAPI relies on for fast filtering.
+
+        Without these, every query scans the full acquisitions, fs.files and
+        processed_data collections regardless of how many shots are requested.
+        The specs match database_utils/create_database (same keys, options and
+        names). If a collection already has an index on the same keys, with any
+        name or options, it is left untouched, so this is safe to call
+        repeatedly and on databases built by that script.
+
+        NOTE: on a large collection the first build can take a while and adds
+              write load, so prefer running it outside of an active shot sequence.
+
+        Parameters
+        ----------
+        unique : bool, default=True
+            If True, the raw-data index on (shot_number, device_name) enforces one
+            document per device per shot, matching create_database. Its build
+            fails with a DuplicateKey error if the collection already holds
+            duplicate pairs (including documents missing both fields). Pass False
+            for existing databases with duplicates: queries are just as fast, the
+            database simply stops rejecting repeated (shot, device) writes.
+
+        Returns
+        -------
+        created : dict
+            Maps each collection name to the index name ensured on it (the
+            pre-existing index's name if one already covered the same keys).
+        """
+        shot   = ('metadata.shot_number', 1)
+        device = ('metadata.device_name', 1)
+        raw_index = {'keys': [shot, device], 'unique': unique,
+                     'name': 'MoriaIndex__shotNumber_deviceName'}
+        index_specs = {
+            # Raw data: one document per device per shot
+            'acquisitions':   raw_index,
+            'fs.files':       raw_index,
+            # Processed data: index by shot number so shot-range queries find
+            # matching docs without reading the whole collection (non-unique:
+            # many diagnostics per shot)
+            'processed_data': {'keys': [shot], 'name': 'MoriaIndex__shotNumber'},
+        }
+
+        def normalize(keys):
+            # Server may report directions as 1.0 rather than 1
+            return [(field, int(direction)) for field, direction in keys]
+
+        created = {}
+        for collection, spec in index_specs.items():
+            spec = dict(spec)
+            keys = spec.pop('keys')
+            coll = self.db.database[collection]
+
+            # Reuse any index already on these keys to avoid name/option conflicts
+            existing = [name for name, info in coll.index_information().items()
+                        if normalize(info['key']) == normalize(keys)]
+            if existing:
+                created[collection] = existing[0]
+            else:
+                created[collection] = coll.create_index(keys, **spec)
+        return created
+
+
+    # Data collections
     # ---------------------------------------------------------------------------
     def update_doc(self, update_dict: dict, value_filter_dict = {}, 
                          range_filter_dict = {}, command = 'replace'):
